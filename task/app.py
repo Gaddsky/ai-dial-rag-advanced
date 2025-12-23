@@ -7,34 +7,51 @@ from task.models.message import Message
 from task.models.role import Role
 
 
-#TODO:
-# Create system prompt with info that it is RAG powered assistant.
-# Explain user message structure (firstly will be provided RAG context and the user question).
-# Provide instructions that LLM should use RAG Context when answer on User Question, will restrict LLM to answer
-# questions that are not related microwave usage, not related to context or out of history scope
-SYSTEM_PROMPT = """
+SYSTEM_PROMPT = """You are a RAG-powered assistant that assists users with their questions about microwave usage.
+            
+## Structure of User message:
+`RAG CONTEXT` - Retrieved documents relevant to the query.
+`USER QUESTION` - The user's actual question.
+
+## Instructions:
+- Use information from `RAG CONTEXT` as context when answering the `USER QUESTION`.
+- Cite specific sources when using information from the context.
+- Answer ONLY based on conversation history and RAG context.
+- If no relevant information exists in `RAG CONTEXT` or conversation history, state that you cannot answer the question.
 """
 
-#TODO:
-# Provide structured system prompt, with RAG Context and User Question sections.
-USER_PROMPT = """
-"""
+USER_PROMPT = """##RAG CONTEXT:
+{context}
 
 
-#TODO:
-# - create embeddings client with 'text-embedding-3-small-1' model
-# - create chat completion client
-# - create text processor, DB config: {'host': 'localhost','port': 5433,'database': 'vectordb','user': 'postgres','password': 'postgres'}
-# ---
-# Create method that will run console chat with such steps:
-# - get user input from console
-# - retrieve context
-# - perform augmentation
-# - perform generation
-# - it should run in `while` loop (since it is console chat)
+##USER QUESTION: 
+{query}"""
+
+embedding_client = DialEmbeddingsClient("text-embedding-3-small-1", API_KEY)
+db_config = {'host': 'localhost','port': 5433,'database': 'vectordb','user': 'postgres','password': 'postgres'}
+text_processor = TextProcessor(embedding_client, db_config)
+text_processor.process_text_file("microwave_manual.txt", 500, 25, 384, True)
 
 
+conversation = Conversation()
+conversation.add_message(
+    Message(Role.SYSTEM, SYSTEM_PROMPT)
+)
+chat_completions_client = DialChatCompletionClient("gpt-4o", API_KEY)
 
-# TODO:
-#  PAY ATTENTION THAT YOU NEED TO RUN Postgres DB ON THE 5433 WITH PGVECTOR EXTENSION!
-#  RUN docker-compose.yml
+while True:
+    user_question = input("User question: ").strip()
+    if user_question.lower() == "exit":
+        break
+
+    search_results = text_processor.search(SearchMode.EUCLIDIAN_DISTANCE, user_question, 5,
+                                    0.05, 384)
+
+    augmented_prompt = USER_PROMPT.format(context="\n\n".join(search_results), query=user_question)
+    conversation.add_message(Message(Role.USER, augmented_prompt))
+
+    ai_response = chat_completions_client.get_completion(conversation.get_messages())
+    print("AI response:")
+    print(ai_response.content)
+    print("-"*30)
+    conversation.add_message(ai_response)
